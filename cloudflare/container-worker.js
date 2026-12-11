@@ -2,7 +2,8 @@ import { Container, getContainer } from '@cloudflare/containers';
 export { ContainerProxy } from '@cloudflare/containers';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import browserSource from './module-browser.js.txt';
-export { BusinessDatabase } from './business-database.js';
+export { BusinessDatabase } from '../cost-control.js';
+import { idleMaintenanceDue } from '../cost-control.js';
 
 const ports = { quote: 8991, procurement: 8992, aftersales: 8993 };
 const keys = new Map();
@@ -111,6 +112,13 @@ WorkplaceContainer.outboundByHost = {
 
 export default {
   async scheduled(controller, env, ctx) {
+    if (!idleMaintenanceDue(controller.scheduledTime, env.IDLE_MAINTENANCE_MINUTES || '15')) {
+      const status = await env.BUSINESS_DATABASE.getByName('workplace-business-v1').fetch(new Request('http://database.yifun.internal/maintenance-status'));
+      if (!status.ok) throw new Error('Maintenance preflight failed: HTTP ' + status.status);
+      const payload = await status.json();
+      if (typeof payload.required !== 'boolean') throw new Error('Invalid maintenance preflight response');
+      if (!payload.required) return;
+    }
     const response = await getContainer(env.WORKPLACE_CONTAINER, 'workplace-v1').fetch(new Request(env.PUBLIC_ORIGIN + '/internal/android-maintenance', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Yifun-Internal-Schedule': 'android-ops-v1' }, body: '{}'
     }));
